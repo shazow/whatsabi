@@ -203,7 +203,7 @@ export class DiamondProxyResolver extends BaseProxyResolver implements ProxyReso
     // Note that this does not respect frozen facet state.
     async facets(provider: StorageProvider, address: string, config?: { limit: number }): Promise<Record<string, string[]>> {
         // limit is used to get partial results, mainly for testing
-        let limit = config?.limit || 0;
+        const limit = config?.limit || 0;
 
         // Would be cool if we could read the private facets storage and return known selectors... let's do it!
         //
@@ -242,16 +242,20 @@ export class DiamondProxyResolver extends BaseProxyResolver implements ProxyReso
         // }
 
         const selectorWidth = 4;
-        const facetSelectors : Record<string, string[]> = {};
         const slot = addSlotOffset(storageStart, 1); // facetToSelector in 2nd slot
-        for (const f of facets) {
-            const facet = addressFromPadded(f);
-            const facetSelectorsSlot = joinSlot([facet, slot]);
-            const selectors = await readArray(provider, address, facetSelectorsSlot, selectorWidth, this.readArrayLimit);
-            facetSelectors[Address.checksum(facet)] = selectors.map(s => "0x" + s);
+        const facetAddresses = facets.map(f => addressFromPadded(f)).slice(0, limit > 0 ? limit : undefined);
 
-            if (--limit === 0) break;
-        }
+        // Read every facet's selectors concurrently, so batching providers can group the reads
+        // into a few requests instead of two round trips per facet.
+        const selectorsByFacet = await Promise.all(facetAddresses.map(facet => {
+            const facetSelectorsSlot = joinSlot([facet, slot]);
+            return readArray(provider, address, facetSelectorsSlot, selectorWidth, this.readArrayLimit);
+        }));
+
+        const facetSelectors : Record<string, string[]> = {};
+        facetAddresses.forEach((facet, i) => {
+            facetSelectors[Address.checksum(facet)] = selectorsByFacet[i].map(s => "0x" + s);
+        });
 
         return facetSelectors;
     }

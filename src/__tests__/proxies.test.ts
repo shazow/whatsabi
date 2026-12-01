@@ -329,6 +329,64 @@ describe('known proxy resolving', () => {
         expect(got).toBe("0x" + "11".repeat(20));
     });
 
+    test('Diamond Proxy: reads facets concurrently, one read per packed storage word', async () => {
+        const address = "0x" + "22".repeat(20);
+        const facets: Record<string, string[]> = {
+            ["0x" + "a1".repeat(20)]: ["0x11111111"],
+            ["0x" + "a2".repeat(20)]: Array.from({ length: 9 }, (_, i) => "0x" + `${i + 1}`.repeat(8)),
+            ["0x" + "a3".repeat(20)]: [],
+        };
+
+        // Lay out DiamondStorage: facets[] at offset 2, facetToSelectors[facet].selectors[] at offset 1
+        const storage = new Map<bigint, string>();
+        const word = (hex: string) => "0x" + hex.padStart(64, "0");
+        const setArray = (pos: string, items: string[], width: number) => {
+            storage.set(BigInt(pos), word(items.length.toString(16)));
+            const start = BigInt(Hash.keccak256(pos as `0x${string}`));
+            const perWord = Math.floor(32 / width);
+            for (let w = 0; w * perWord < items.length; w++) {
+                const packed = items.slice(w * perWord, (w + 1) * perWord).map(i => i.slice(2)).reverse().join("");
+                storage.set(start + BigInt(w), word(packed));
+            }
+        };
+        const storageStart = proxies.slots.DIAMOND_STORAGE;
+        setArray(addSlotOffset(storageStart, 2), Object.keys(facets), 20);
+        for (const [facet, selectors] of Object.entries(facets)) {
+            setArray(joinSlot([facet, addSlotOffset(storageStart, 1)]), selectors, 4);
+        }
+
+        // A batching provider: reads made in the same tick go out together as one request
+        let reads = 0, batches = 0;
+        let pending: (() => void)[] = [];
+        const provider = {
+            getStorageAt: (_address: string, slot: number | string) => new Promise<string>(resolve => {
+                reads++;
+                if (pending.length === 0) setTimeout(() => {
+                    batches++;
+                    const flush = pending;
+                    pending = [];
+                    flush.forEach(f => f());
+                }, 0);
+                pending.push(() => resolve(storage.get(BigInt(slot)) ?? word("")));
+            }),
+            call: async () => "0x",
+        };
+
+        const got = await new proxies.DiamondProxyResolver("DiamondProxy").facets(provider, address);
+
+        expect(Object.keys(got).map(a => a.toLowerCase())).toEqual(Object.keys(facets));
+        expect(Object.values(got)).toEqual(Object.values(facets));
+        // facets[]: length + 3 items; each facet's selectors[]: length + ceil(n / 8) words
+        expect(reads).toEqual((1 + 3) + (1 + 1) + (1 + 2) + (1 + 0));
+        // facets[] length, its items, every selectors[] length, then their words: 4 requests
+        // rather than 2 per facet
+        expect(batches).toEqual(4);
+
+        // limit still returns the first facets only
+        const limited = await new proxies.DiamondProxyResolver("DiamondProxy").facets(provider, address, { limit: 1 });
+        expect(Object.values(limited)).toEqual([facets["0x" + "a1".repeat(20)]]);
+    });
+
     online_test('Safe: Proxy Factory 1.1.1', async ({ provider }) => {
         const address = "0x655a9e6b044d6b62f393f9990ec3ea877e966e18";
         // Need to call masterCopy() or getStorageAt for 0th slot
