@@ -36,17 +36,20 @@ export async function readArray(provider: StorageProvider, address: string, pos:
     const start = Hash.keccak256((position.startsWith("0x") ? position : `0x${position}`) as `0x${string}`);
     const itemsPerWord = Math.floor(32 / width);
 
+    // Items narrower than a word are packed several to a slot, so read each slot once
+    const wordCount = Math.ceil(num / itemsPerWord);
     const promises : Promise<string>[] = [];
-    for (let i=0; i<num; i++) {
-        const itemSlot = addSlotOffset(start, Math.floor(i / itemsPerWord));
-        promises.push(provider.getStorageAt(address, itemSlot));
+    for (let w=0; w<wordCount; w++) {
+        promises.push(provider.getStorageAt(address, addSlotOffset(start, w)));
     }
 
     const words : string[] = await Promise.all(promises);
 
-    return words.map((wordHex: string, i: number) => {
-        // TODO: Extract multiple words if they fit in a slot?
+    const items : string[] = [];
+    for (let i=0; i<num; i++) {
+        const wordHex = words[Math.floor(i / itemsPerWord)];
         const itemOffset = 2 + 64 - (i % itemsPerWord + 1) * width * 2; // 0x + 2 hex per byte
-        return wordHex.slice(itemOffset, itemOffset + width * 2);
-    });
+        items.push(wordHex.slice(itemOffset, itemOffset + width * 2));
+    }
+    return items;
 }
