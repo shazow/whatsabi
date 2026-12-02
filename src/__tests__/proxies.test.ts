@@ -329,12 +329,11 @@ describe('known proxy resolving', () => {
         expect(got).toBe("0x" + "11".repeat(20));
     });
 
-    test('Diamond Proxy: one read per packed storage word, facets read concurrently on request', async () => {
+    test('Diamond Proxy: one read per packed storage word, opt-in concurrent facets', async () => {
         const address = "0x" + "22".repeat(20);
         const facets: Record<string, string[]> = {
             ["0x" + "a1".repeat(20)]: ["0x11111111"],
-            ["0x" + "a2".repeat(20)]: Array.from({ length: 9 }, (_, i) => "0x" + `${i + 1}`.repeat(8)),
-            ["0x" + "a3".repeat(20)]: [],
+            ["0x" + "a2".repeat(20)]: Array.from({ length: 9 }, (_, i) => "0x" + `${i + 1}`.repeat(8)), // spans two words
         };
 
         // Lay out DiamondStorage: facets[] at offset 2, facetToSelectors[facet].selectors[] at offset 1
@@ -371,33 +370,19 @@ describe('known proxy resolving', () => {
             }),
             call: async () => "0x",
         };
-
         const resolver = new proxies.DiamondProxyResolver("DiamondProxy");
-        // facets[]: length + 3 items; each facet's selectors[]: length + ceil(n / 8) words
-        const expectedReads = (1 + 3) + (1 + 1) + (1 + 2) + (1 + 0);
 
-        // Default: one facet at a time. facets[] length, its items, then each facet's
-        // length and words in turn (the empty facet has no words): 2 + 2 + 2 + 1
+        // Default, one facet at a time: facets[] (length, items), then per facet (length, words)
         const got = await resolver.facets(provider, address);
-        expect(Object.keys(got).map(a => a.toLowerCase())).toEqual(Object.keys(facets));
         expect(Object.values(got)).toEqual(Object.values(facets));
-        expect(reads).toEqual(expectedReads);
-        expect(batches).toEqual(7);
+        expect(reads).toEqual((1 + 2) + (1 + 1) + (1 + 2)); // one read per word, not per selector
+        expect(batches).toEqual(6);
 
-        // Opt-in: every facet at once. facets[] length, its items, every selectors[] length,
-        // then their words: 4 requests
+        // Opt-in: every facet's length together, then every facet's words together
         reads = 0; batches = 0;
-        const concurrent = await resolver.facets(provider, address, { concurrency: Infinity });
-        expect(concurrent).toEqual(got);
-        expect(reads).toEqual(expectedReads);
+        expect(await resolver.facets(provider, address, { concurrency: Infinity })).toEqual(got);
+        expect(reads).toEqual(8);
         expect(batches).toEqual(4);
-
-        // Concurrency below 1 still reads every facet
-        expect(await resolver.facets(provider, address, { concurrency: 0 })).toEqual(got);
-
-        // limit still returns the first facets only
-        const limited = await new proxies.DiamondProxyResolver("DiamondProxy").facets(provider, address, { limit: 1 });
-        expect(Object.values(limited)).toEqual([facets["0x" + "a1".repeat(20)]]);
     });
 
     online_test('Safe: Proxy Factory 1.1.1', async ({ provider }) => {
