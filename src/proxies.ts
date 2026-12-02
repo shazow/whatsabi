@@ -201,9 +201,14 @@ export class DiamondProxyResolver extends BaseProxyResolver implements ProxyReso
 
     // Return the facet-to-selectors mapping
     // Note that this does not respect frozen facet state.
-    async facets(provider: StorageProvider, address: string, config?: { limit: number }): Promise<Record<string, string[]>> {
+    //
+    // config.concurrency is how many facets to read at once. Default 1 reads them one at a time.
+    // Raise it with a batching transport (e.g. viem's `http(url, { batch: true })`) to group
+    // reads into fewer requests, if your RPC can handle the burst.
+    async facets(provider: StorageProvider, address: string, config?: { limit?: number, concurrency?: number }): Promise<Record<string, string[]>> {
         // limit is used to get partial results, mainly for testing
         const limit = config?.limit || 0;
+        const concurrency = Math.max(1, config?.concurrency ?? 1);
 
         // Would be cool if we could read the private facets storage and return known selectors... let's do it!
         //
@@ -245,12 +250,17 @@ export class DiamondProxyResolver extends BaseProxyResolver implements ProxyReso
         const slot = addSlotOffset(storageStart, 1); // facetToSelector in 2nd slot
         const facetAddresses = facets.map(f => addressFromPadded(f)).slice(0, limit > 0 ? limit : undefined);
 
-        // Read every facet's selectors concurrently, so batching providers can group the reads
-        // into a few requests instead of two round trips per facet.
-        const selectorsByFacet = await Promise.all(facetAddresses.map(facet => {
-            const facetSelectorsSlot = joinSlot([facet, slot]);
-            return readArray(provider, address, facetSelectorsSlot, selectorWidth, this.readArrayLimit);
-        }));
+        // Each worker takes the next unread facet until none are left
+        const selectorsByFacet: string[][] = new Array(facetAddresses.length);
+        let next = 0;
+        const worker = async () => {
+            while (next < facetAddresses.length) {
+                const i = next++;
+                const facetSelectorsSlot = joinSlot([facetAddresses[i], slot]);
+                selectorsByFacet[i] = await readArray(provider, address, facetSelectorsSlot, selectorWidth, this.readArrayLimit);
+            }
+        };
+        await Promise.all(Array.from({ length: Math.min(concurrency, facetAddresses.length) }, worker));
 
         const facetSelectors : Record<string, string[]> = {};
         facetAddresses.forEach((facet, i) => {

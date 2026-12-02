@@ -117,6 +117,16 @@ export type AutoloadConfig = {
     loadContractResult?: boolean;
 
     /**
+     * How many diamond proxy facets to read at once. Default 1 (one at a time).
+     *
+     * Raise it with a batching transport (e.g. viem's `http(url, { batch: true })`) to group
+     * the reads into fewer requests, if your RPC can handle the burst.
+     *
+     * @group Settings
+     */
+    diamondFacetConcurrency?: number;
+
+    /**
      * Enable pulling additional metadata from WhatsABI's static analysis which may be unreliable.
      * For now, this is primarily for event topics.
      *
@@ -229,7 +239,7 @@ async function _autoload(address: string, config: AutoloadConfig, visitedAddress
         // TODO: Respect config.followProxies, see https://github.com/shazow/whatsabi/issues/132
         onProgress("loadDiamondFacets", { address });
         const diamondProxy = result.proxies[0] as DiamondProxyResolver;
-        const f = await diamondProxy.facets(provider, address);
+        const f = await diamondProxy.facets(provider, address, { concurrency: config.diamondFacetConcurrency });
         Object.assign(facets, f);
 
     } else if (result.proxies.length > 0 && program.sstoreCount <= PROXY_SSTORE_COUNT_MAX) {
