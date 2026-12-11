@@ -83,6 +83,16 @@ describe('proxy detection', () => {
         expect(program.proxies[0]).toBeInstanceOf(proxies.ZeppelinOSProxyResolver);
     });
 
+    test('Repeated EIP-1967 slot matches after another resolver are deduplicated', () => {
+        const { ZEPPELINOS_IMPL, EIP1967_IMPL, EIP1967_BEACON } = proxies.slots;
+        const bytecode = "0x" + [ZEPPELINOS_IMPL, EIP1967_IMPL, EIP1967_IMPL, EIP1967_BEACON]
+            .map(slot => "7f" + slot.slice(2) + "50") // PUSH32 slot; POP
+            .join("") + "00";
+
+        const program = disasm(bytecode);
+        expect(program.proxies.map(proxy => proxy.name)).toEqual(["ZeppelinOSProxy", "EIP1967Proxy"]);
+    });
+
     // TODO: Make this work
     test.skip('EIP-1967 Proxy: Wanderwing', async () => {
         const bytecode = WANDERWING;
@@ -131,6 +141,13 @@ describe('proxy detection in the data segment', () => {
 
         const program = disasm(bytecode);
         expect(program.proxies.map(p => p.name)).toEqual(["EIP1967Proxy"]);
+    });
+
+    test('EIP-1967 implementation and beacon slots in the data segment share one resolver', () => {
+        const bytecode = "0x" + HALTING_PROGRAM + FILLER + EIP1967_IMPL + proxies.slots.EIP1967_BEACON.slice(2);
+
+        const program = disasm(bytecode);
+        expect(program.proxies.map(proxy => proxy.name)).toEqual(["EIP1967Proxy"]);
     });
 
     test('Slot inside the CBOR metadata is not a match', async () => {
