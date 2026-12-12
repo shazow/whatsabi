@@ -479,7 +479,7 @@ describe('contract proxy resolving', () => {
         const resolver = program.proxies[0];
         const got = await resolver.resolve(provider, address);
 
-        const wantImplementation = "0xbe197fcbfe74de8f10460ea61644b006cc0f0bd2";
+        const wantImplementation = "0x77044ef7065afe24f7a7ce121c827d15bb684e90";
         expect(got).toEqual(wantImplementation);
 
         // The target inherits controller(), setController(address) and
