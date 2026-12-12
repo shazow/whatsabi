@@ -106,6 +106,42 @@ test('autoload does not follow a zero-address proxy resolution', async () => {
     expect(result.address).toBe(address);
 });
 
+test('autoload reads storage at the original proxy when following a proxy chain', async () => {
+    // An EIP-1167 clone of an EIP-1967 proxy, like ENSv2 registries on mainnet: the clone
+    // delegates to the proxy logic, which runs in the clone's storage, so the implementation is
+    // in the clone's EIP-1967 slot and the logic contract's own slot is empty.
+    const clone = "0x1111111111111111111111111111111111111111";
+    const logic = "0x2222222222222222222222222222222222222222";
+    const implementation = "0x3333333333333333333333333333333333333333";
+    const code: Record<string, string> = {
+        [clone]: "0x363d3d373d3d3d363d73" + logic.slice(2) + "5af43d82803e903d91602b57fd5bf3",
+        [logic]: "0x7f" + slots.EIP1967_IMPL.slice(2) + "00",
+        [implementation]: "0x6080604052600080fd",
+    };
+    const storageReads: string[] = [];
+    const provider = {
+        getCode: async (address: string) => code[address.toLowerCase()] ?? "0x",
+        getStorageAt: async (address: string, slot: string | number) => {
+            storageReads.push(address.toLowerCase());
+            const isImplSlot = address.toLowerCase() === clone && BigInt(slot) === BigInt(slots.EIP1967_IMPL);
+            return "0x" + "00".repeat(12) + (isImplSlot ? implementation.slice(2) : "00".repeat(20));
+        },
+        call: async () => "0x",
+        getAddress: async (name: string) => name,
+    };
+
+    const result = await autoload(clone, {
+        provider,
+        abiLoader: false,
+        signatureLookup: false,
+        followProxies: true,
+        onError: () => {},
+    });
+
+    expect(result.address).toBe(implementation);
+    expect(new Set(storageReads)).toEqual(new Set([clone]));
+});
+
 online_test('autoload selectors', async ({ provider }) => {
     const address = "0x4A137FD5e7a256eF08A7De531A17D0BE0cc7B6b6"; // Random unverified contract
     const { abi } = await autoload(address, {

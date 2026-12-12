@@ -160,7 +160,9 @@ export async function autoload(address: string, config: AutoloadConfig): Promise
     return await _autoload(address, config, new Set());
 }
 
-async function _autoload(address: string, config: AutoloadConfig, visitedAddresses: ReadonlySet<string>): Promise<AutoloadResult> {
+// storageAddress is the account whose storage the code at address runs in. Proxies reach each hop
+// by DELEGATECALL, so every hop past the first still reads and writes the original proxy's storage.
+async function _autoload(address: string, config: AutoloadConfig, visitedAddresses: ReadonlySet<string>, storageAddress?: string): Promise<AutoloadResult> {
     if (config === undefined) {
         throw new errors.AutoloadError("config is undefined, must include 'provider'");
     }
@@ -194,6 +196,8 @@ async function _autoload(address: string, config: AutoloadConfig, visitedAddress
             }
         }
     }
+
+    const storageContext = storageAddress ?? address;
 
     const proxyPath = new Set(visitedAddresses);
     proxyPath.add(address.toLowerCase());
@@ -229,7 +233,7 @@ async function _autoload(address: string, config: AutoloadConfig, visitedAddress
         // TODO: Respect config.followProxies, see https://github.com/shazow/whatsabi/issues/132
         onProgress("loadDiamondFacets", { address });
         const diamondProxy = result.proxies[0] as DiamondProxyResolver;
-        const f = await diamondProxy.facets(provider, address);
+        const f = await diamondProxy.facets(provider, storageContext);
         Object.assign(facets, f);
 
     } else if (result.proxies.length > 0 && program.sstoreCount <= PROXY_SSTORE_COUNT_MAX) {
@@ -238,7 +242,7 @@ async function _autoload(address: string, config: AutoloadConfig, visitedAddress
             // FIXME: If there are multiple proxies, should we attempt to merge them somehow?
             for (const resolver of result.proxies) {
                 onProgress("followProxies", { resolver: resolver, address });
-                const resolved = await resolver.resolve(provider, address, selector);
+                const resolved = await resolver.resolve(provider, storageContext, selector);
                 if (resolved !== undefined && resolved !== ZERO_ADDRESS) {
                     if (proxyPath.has(resolved.toLowerCase())) {
                         onError("followProxies", new errors.AutoloadError(`Proxy cycle detected while resolving ${address}`, {
@@ -246,7 +250,7 @@ async function _autoload(address: string, config: AutoloadConfig, visitedAddress
                         }));
                         return result;
                     }
-                    return await _autoload(resolved, config, proxyPath);
+                    return await _autoload(resolved, config, proxyPath, storageContext);
                 }
             }
             onError("followProxies", new Error("failed to resolve proxy"));
