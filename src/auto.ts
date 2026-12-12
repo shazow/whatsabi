@@ -240,20 +240,24 @@ async function _autoload(address: string, config: AutoloadConfig, visitedAddress
         result.followProxies = async function(selector?: string): Promise<AutoloadResult> {
             // This attempts to follow the first proxy that resolves successfully.
             // FIXME: If there are multiple proxies, should we attempt to merge them somehow?
+            // A resolver that points back into the proxy path is skipped, so a later
+            // resolver can still find the implementation; the cycle is only
+            // reported when no resolver gets anywhere else.
+            let cycle: errors.AutoloadError | undefined;
             for (const resolver of result.proxies) {
                 onProgress("followProxies", { resolver: resolver, address });
                 const resolved = await resolver.resolve(provider, storageContext, selector);
                 if (resolved !== undefined && resolved !== ZERO_ADDRESS) {
                     if (proxyPath.has(resolved.toLowerCase())) {
-                        onError("followProxies", new errors.AutoloadError(`Proxy cycle detected while resolving ${address}`, {
+                        cycle ??= new errors.AutoloadError(`Proxy cycle detected while resolving ${address}`, {
                             context: { address, resolved },
-                        }));
-                        return result;
+                        });
+                        continue;
                     }
                     return await _autoload(resolved, config, proxyPath, storageContext);
                 }
             }
-            onError("followProxies", new Error("failed to resolve proxy"));
+            onError("followProxies", cycle ?? new Error("failed to resolve proxy"));
             return result;
         };
 

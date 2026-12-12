@@ -87,6 +87,61 @@ test('autoload stops following a proxy cycle', async () => {
     expect(result.address).toBe(address);
 });
 
+test('autoload tries the next proxy resolver when one resolves into a cycle', async () => {
+    const address = "0x3333333333333333333333333333333333333333";
+    const implementation = "0x4444444444444444444444444444444444444444";
+    // Two proxy slots: the EIP-1967 one points back at the proxy itself, the
+    // ZeppelinOS one points at the real implementation.
+    const bytecode = "0x7f" + slots.EIP1967_IMPL.slice(2) + "7f" + slots.ZEPPELINOS_IMPL.slice(2) + "00";
+    const pad = (addr: string) => "0x" + "00".repeat(12) + addr.slice(2);
+    const provider = {
+        getCode: async (addr: string) => addr.toLowerCase() === address ? bytecode : "0x",
+        getStorageAt: async (_addr: string, slot: number | string) => {
+            if (slot === slots.EIP1967_IMPL) return pad(address);
+            if (slot === slots.ZEPPELINOS_IMPL) return pad(implementation);
+            return "0x" + "00".repeat(32);
+        },
+        call: async () => "0x",
+        getAddress: async (name: string) => name,
+    };
+    const reported: Error[] = [];
+
+    const result = await autoload(address, {
+        provider,
+        abiLoader: false,
+        signatureLookup: false,
+        followProxies: true,
+        onError: (_phase, err) => { reported.push(err); },
+    });
+
+    expect(result.address).toBe(implementation);
+    expect(reported).toEqual([]);
+});
+
+test('autoload reports a proxy cycle when no resolver gets past it', async () => {
+    const address = "0x5555555555555555555555555555555555555555";
+    const bytecode = "0x7f" + slots.EIP1967_IMPL.slice(2) + "00";
+    const provider = {
+        getCode: async () => bytecode,
+        getStorageAt: async () => "0x" + "00".repeat(12) + address.slice(2),
+        call: async () => "0x",
+        getAddress: async (name: string) => name,
+    };
+    const reported: Error[] = [];
+
+    const result = await autoload(address, {
+        provider,
+        abiLoader: false,
+        signatureLookup: false,
+        followProxies: true,
+        onError: (_phase, err) => { reported.push(err); },
+    });
+
+    expect(result.address).toBe(address);
+    expect(reported).toHaveLength(1);
+    expect(reported[0].message).toMatch(/Proxy cycle detected/);
+});
+
 test('autoload does not follow a zero-address proxy resolution', async () => {
     const address = "0x2222222222222222222222222222222222222222";
     const bytecode = "0x7f" + slots.EIP1967_IMPL.slice(2) + "00";
