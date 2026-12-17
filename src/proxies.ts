@@ -438,9 +438,11 @@ export const slots : Record<string, string> = {
 }
 
 
+const eip1967Resolver = new EIP1967ProxyResolver("EIP1967Proxy");
+
 export const slotResolvers : Record<string, ProxyResolver> = {
-    [slots.EIP1967_IMPL]: new EIP1967ProxyResolver("EIP1967Proxy"),
-    [slots.EIP1967_BEACON]: new EIP1967ProxyResolver("EIP1967Proxy"),
+    [slots.EIP1967_IMPL]: eip1967Resolver,
+    [slots.EIP1967_BEACON]: eip1967Resolver,
     [slots.ZEPPELINOS_IMPL]: new ZeppelinOSProxyResolver("ZeppelinOSProxy"),
     [slots.PROXIABLE]: new PROXIABLEProxyResolver("PROXIABLE"),
     [slots.GNOSIS_SAFE_SELECTOR]: new GnosisSafeProxyResolver("GnosisSafeProxy"),
@@ -454,7 +456,7 @@ export const slotResolvers : Record<string, ProxyResolver> = {
     "0xc8fcad8db84d3cc18b4c41d551ea0ee66dd599cde068d998e57d5e09332c131d": new DiamondProxyResolver("DiamondProxy"),
 
     // Off-by-one slot version of EIP1967, some examples in the wild who choose to do the -1 at runtime (See issue #178)
-    "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbd": new EIP1967ProxyResolver("EIP1967Proxy"),
+    "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbd": eip1967Resolver,
 };
 
 

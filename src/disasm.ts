@@ -237,6 +237,14 @@ export function disasm(bytecode: string, config?: {onlyJumpTable: boolean}): Pro
 
     let p : Program = new Program();
 
+    const seenSlotResolvers = new Set<ProxyResolver>();
+    function addSlotResolver(resolver: ProxyResolver): boolean {
+        if (seenSlotResolvers.has(resolver)) return false;
+        seenSlotResolvers.add(resolver);
+        p.proxies.push(resolver);
+        return true;
+    }
+
     const selectorDests = new Set<number>();
     let invertedSelector = "";
 
@@ -262,11 +270,7 @@ export function disasm(bytecode: string, config?: {onlyJumpTable: boolean}): Pro
         if (inst === opcodes.PUSH32) {
             const v = code.value();
             const resolver = slotResolvers[bytesToHex(v)];
-            if (resolver !== undefined && !(p.proxies.length > 0 && p.proxies[0].name === resolver.name)) {
-                // While we're looking at PUSH32, let's find proxy slots, but avoid continuous dupes based off of slots
-                // (Dupes aren't a huge deal, just cleaning up a bit, can be more comprehensive in the future.)
-                p.proxies.push(resolver);
-            } else {
+            if (resolver === undefined || p.proxies[0]?.name === resolver.name || !addSlotResolver(resolver)) {
                 lastPush32 = v;
             }
             continue
@@ -400,6 +404,7 @@ export function disasm(bytecode: string, config?: {onlyJumpTable: boolean}): Pro
         ) {
             // Reset state, embed program as init
             p = new Program(p);
+            seenSlotResolvers.clear();
             currentFunction = new Function();
             p.dests[0] = currentFunction;
             checkJumpTable = true;
@@ -563,14 +568,14 @@ export function disasm(bytecode: string, config?: {onlyJumpTable: boolean}): Pro
             // Look for known slots in extra data segment that could be CODECOPY'd
             for (const [slot, resolver] of Object.entries(slotResolvers)) {
                 if (auxData.lastIndexOf(slot.slice(2)) === -1) continue;
-                p.proxies.push(resolver);
+                addSlotResolver(resolver);
             }
 
             // Some proxies hash their slot pre-image at runtime rather than embedding
             // the slot value, so the string itself is what lands in the data segment.
             for (const [preimage, resolver] of Object.entries(slotPreimages)) {
                 if (auxData.lastIndexOf(preimage.slice(2)) === -1) continue;
-                p.proxies.push(resolver);
+                addSlotResolver(resolver);
             }
         }
     }
